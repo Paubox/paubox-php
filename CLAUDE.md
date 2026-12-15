@@ -114,13 +114,16 @@ composer dump-autoload
 src/
   Paubox.php            Email API client
   PauboxForms.php       Forms API client
+  PauboxMarketing.php   Email API marketing resources client (contacts, segments, broadcasts, ...)
+  marketing/            PauboxMarketingException
   mail/                 Email data models (Message, Header, Content, Attachment, response types)
   forms/                Forms data models (Form, FormSubmission, FormAttachment)
   service/
-    ApiHelper.php       Thin httpful wrapper (callToAPIByGet, callToAPIByPost, plus GET/POST/PUT *WithResponse variants)
+    ApiHelper.php       Thin httpful wrapper (callToAPIByGet, callToAPIByPost, plus GET/POST/PUT/PATCH/DELETE *WithResponse variants and a multipart POST)
   tests/
     PauboxTest.php      Email API integration tests
     PauboxFormsTest.php Forms API integration tests
+    PauboxMarketingTest.php Marketing resources tests (offline, plus two read-only `network` tests)
 ```
 
 ## Key conventions

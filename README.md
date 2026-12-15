@@ -41,6 +41,14 @@ The API wrapper also allows you to construct and send messages.
   * [Updating a webhook endpoint](#updating-a-webhook-endpoint)
   * [Deleting a webhook endpoint](#deleting-a-webhook-endpoint)
   * [Webhook error handling](#webhook-error-handling)
+* [Marketing: contacts, segments, broadcasts and more](#marketing)
+  * [Contacts](#contacts)
+  * [Segments and topics](#segments-and-topics)
+  * [Sending a broadcast](#sending-a-broadcast)
+  * [Events and automations](#events-and-automations)
+  * [Imports, exports, templates and suppressions](#imports-exports-templates-and-suppressions)
+  * [Paging](#paging)
+  * [Marketing error handling](#marketing-error-handling)
 * [Running the tests](#running-the-tests)
 * [Contributing](#contributing)
 * [License](#license)
@@ -674,6 +682,134 @@ Two cases worth handling explicitly: subscribing a `target_url` that already has
 back as 422, and an id that doesn't belong to your account is a 404 rather than a 403. An id that
 isn't a UUID is rejected locally, before any request is made.
 
+<a name="#marketing"></a>
+## Marketing
+
+Contacts, segments, topics, events, broadcasts, automations, contact imports, exports, templates,
+suppressions and the audit log are part of the Paubox Email API. `PauboxMarketing` calls them on
+the same base URL (`https://api.paubox.com/v1/email`) with the same Email API key you already use
+to send mail. A key with either the `email_api` or the `marketing` scope works.
+
+```php
+<?php
+require_once __DIR__ . '/vendor/autoload.php';
+
+$marketing = new Paubox\PauboxMarketing();   // reads PAUBOX_API_KEY
+```
+
+Request bodies are plain arrays in the API's snake_case field names, and every method returns the
+decoded JSON. Creates and updates return `{object, id}`; deletes return `{object, id, deleted: true}`.
+The full method list is in [api.md](api.md#email-api-marketing-resources-pauboxpauboxmarketing).
+
+### Contacts
+
+Contacts can be addressed by id or by email:
+
+```php
+$marketing->createContact(['email' => 'jane@example.com', 'first_name' => 'Jane']);
+$contact = $marketing->getContact('jane@example.com');
+$marketing->updateContact('jane@example.com', ['properties' => ['plan' => 'pro']]);
+$marketing->deleteContact('jane@example.com');    // restorable for 30 days
+$marketing->restoreContact('jane@example.com');
+```
+
+### Segments and topics
+
+```php
+$segment = $marketing->createSegment([
+    'name'   => 'Pro plan',
+    'filter' => ['type' => 'rule', 'field' => 'contact.properties.plan', 'operator' => 'eq', 'value' => 'pro'],
+]);
+$marketing->addFormToSegment($segment->id, $formId);   // link a Paubox Forms form to the segment
+
+$topic = $marketing->createTopic(['name' => 'Product news', 'default_subscription' => 'opt_in']);
+$marketing->updateContactTopics('jane@example.com', [
+    'topics' => [['id' => $topic->id, 'subscription' => 'opt_out']],
+]);
+```
+
+### Sending a broadcast
+
+A broadcast is always created as a draft. Check its audience, then send it:
+
+```php
+$draft = $marketing->createBroadcast([
+    'segment_id' => $segment->id,
+    'topic_id'   => $topic->id,
+    'from'       => 'news@example.com',
+    'subject'    => 'What is new in October',
+    'html'       => '<p>Hi {{contact.first_name}}</p><p><a href="{{{unsubscribe_url}}}">Unsubscribe</a></p>',
+]);
+$audience = $marketing->getBroadcastAudience($draft->id);
+$marketing->sendBroadcast($draft->id, [
+    'scheduled_at'              => 'in 2 hours',
+    'expected_recipients_count' => $audience->recipients_count,
+]);
+$marketing->cancelBroadcast($draft->id);
+```
+
+Sending needs a physical address in settings: `$marketing->updateSettings(['business' => ['physical_address' => '...']])`.
+
+### Events and automations
+
+```php
+$marketing->createEvent(['name' => 'plan_upgraded', 'schema' => ['plan' => 'string']]);
+$marketing->sendEvent(['event' => 'plan_upgraded', 'email' => 'jane@example.com', 'payload' => ['plan' => 'pro']]);
+
+$automation = $marketing->createAutomation(['name' => 'Upgrade follow-up', 'steps' => $steps, 'connections' => $connections]);
+$marketing->updateAutomation($automation->id, ['status' => 'enabled']);
+$runs = $marketing->listAutomationRuns($automation->id, ['status' => 'running']);
+```
+
+### Imports, exports, templates and suppressions
+
+```php
+$import = $marketing->createContactImportFromFile('contacts.csv', ['column_map' => ['email' => 'Email']]);
+$import = $marketing->getContactImport($import->id);
+
+$export = $marketing->createExport(['type' => 'contacts', 'segment_id' => $segment->id]);
+
+$marketing->createTemplate(['name' => 'Welcome', 'alias' => 'welcome', 'html' => '<p>Hi</p>']);
+$marketing->publishTemplate('welcome');
+
+$marketing->addSuppressions(['emails' => ['a@example.com', 'b@example.com']]);
+$marketing->deleteSuppression('a@example.com');
+```
+
+### Paging
+
+Lists return `{object: "list", has_more, data}`. Pass `limit` (1-100), and `after` with the last id
+you have to get the next page (or `before` with the first id for the previous one):
+
+```php
+$page = $marketing->listContacts(['limit' => 100]);
+if ($page->has_more) {
+    $next = $marketing->listContacts(['limit' => 100, 'after' => end($page->data)->id]);
+}
+```
+
+### Marketing error handling
+
+A non-2xx response throws `Paubox\Marketing\PauboxMarketingException`. Switch on `getErrorName()`
+(the API's `name`, such as `not_found`, `conflict` or `validation_error`) rather than the message:
+
+```php
+use Paubox\Marketing\PauboxMarketingException;
+
+try {
+    $marketing->createContact(['email' => 'jane@example.com']);
+} catch (PauboxMarketingException $e) {
+    if ($e->getErrorName() === 'conflict') {
+        // the contact already exists
+    }
+    echo $e->getStatusCode();    // 409
+    echo $e->getResponseBody();  // raw response
+}
+```
+
+An invalid argument (a malformed id, a missing required field) is rejected locally, before any
+request is made.
+
 <a name="#running-the-tests"></a>
 ## Running the tests
 
@@ -681,7 +817,11 @@ The default test suite is offline and read-only. Requires no credentials, no fix
 
 ```bash
 $ vendor/bin/phpunit src/tests/PauboxFormsTest.php
+$ vendor/bin/phpunit src/tests/PauboxMarketingTest.php
 ```
+
+The Marketing suite's two read-only `network` tests (list topics, 404 on an unknown contact) use
+`PAUBOX_API_KEY`: `vendor/bin/phpunit --group network src/tests/PauboxMarketingTest.php`.
 
 Tests that hit the network or write to a real customer account are separated into groups and excluded by default:
 

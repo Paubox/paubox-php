@@ -326,3 +326,386 @@ try {
 
 A body that is not JSON leaves the message as just the status, with the raw body still on
 `getResponseBody()`.
+
+---
+
+## Email API marketing resources (`Paubox\PauboxMarketing`)
+
+Base URL: `https://api.paubox.com/v1/email`  
+Authentication: `Authorization: Bearer {PAUBOX_API_KEY}`
+
+Contacts, segments, topics, events, broadcasts, automations, imports, exports, templates,
+suppressions and the audit log are part of the Paubox Email API. `PauboxMarketing` calls them on
+the same base URL as `Paubox\Paubox`, with the same Email API key. A key with either the
+`email_api` or the `marketing` scope works; there is no separate key.
+
+The key is read from the constructor or the `PAUBOX_API_KEY` environment variable. The second
+constructor argument overrides the base URL (a trailing slash is trimmed).
+
+```php
+$marketing = new Paubox\PauboxMarketing();                       // PAUBOX_API_KEY
+$marketing = new Paubox\PauboxMarketing('YOUR-EMAIL-API-KEY');
+$marketing = new Paubox\PauboxMarketing('KEY', 'https://api.staging.example/v1/email');
+```
+
+### Conventions
+
+- **Arguments.** Request bodies are plain PHP arrays in the API's snake_case field names, sent as
+  JSON exactly as given. Optional fields you leave out are not sent. Methods check the fields the
+  contract requires before making a request and throw `PauboxMarketingException` if one is
+  missing; update methods throw on an empty array.
+- **Ids.** Ids are UUIDs and are checked locally. Contacts can also be addressed by email, event
+  definitions by name, templates by alias and suppressions by email; those values are
+  percent-encoded into the path.
+- **Returns.** Every method returns the decoded JSON as a `stdClass`.
+  - Creates and updates return `{"object": "<type>", "id": "<uuid>"}`.
+  - Deletes return `{"object": "<type>", "id": "<uuid>", "deleted": true}`.
+  - Status actions (send, cancel, stop, start) return the new status; starting an import returns
+    the import; settings return the whole settings object.
+- **Lists** return `{"object": "list", "has_more": bool, "data": [...]}`, newest first. Every
+  list method takes `limit` (1-100, default 20), `after` (the last id you have, for the next,
+  older page) and `before` (the first id you have, for the previous, newer page). `after` and
+  `before` together are a 422. Keys a method doesn't know are dropped, `null` values are skipped,
+  booleans are sent as `true`/`false`, and array values are sent comma-separated.
+
+```php
+$page = $marketing->listContacts(['limit' => 100]);
+while (true) {
+    foreach ($page->data as $contact) {
+        echo $contact->email, "\n";
+    }
+    if (!$page->has_more) {
+        break;
+    }
+    $last = end($page->data);
+    $page = $marketing->listContacts(['limit' => 100, 'after' => $last->id]);
+}
+```
+
+### Contacts
+
+| Method | Endpoint |
+| --- | --- |
+| `listContacts(array $params = [])` | `GET /contacts` (`segment_id`, `search`, `deleted`, `status`, paging) |
+| `createContact(array $params)` | `POST /contacts` (`email` required) |
+| `getContact(string $contact)` | `GET /contacts/{id or email}` |
+| `updateContact(string $contact, array $params)` | `PATCH /contacts/{id or email}` |
+| `deleteContact(string $contact)` | `DELETE /contacts/{id or email}` (soft delete, restorable for 30 days) |
+| `restoreContact(string $contact)` | `POST /contacts/{id or email}/restore` |
+| `listContactSegments(string $contact, array $params = [])` | `GET /contacts/{contact}/segments` |
+| `addContactToSegment(string $contact, string $segmentId)` | `POST /contacts/{contact}/segments/{segment_id}` |
+| `removeContactFromSegment(string $contact, string $segmentId)` | `DELETE /contacts/{contact}/segments/{segment_id}` |
+| `listContactTopics(string $contact, array $params = [])` | `GET /contacts/{contact}/topics` |
+| `updateContactTopics(string $contact, array $params)` | `PATCH /contacts/{contact}/topics` (`topics` required) |
+| `listContactActivity(string $contact, array $params = [])` | `GET /contacts/{contact}/activity` (`type`, paging) |
+| `getContactEngagement(string $contact)` | `GET /contacts/{contact}/engagement` |
+| `listContactConsentHistory(string $contact, array $params = [])` | `GET /contacts/{contact}/consent-history` |
+
+```php
+$created = $marketing->createContact([
+    'email'      => 'jane@example.com',
+    'first_name' => 'Jane',
+    'properties' => ['plan' => 'pro'],
+]);
+$contact = $marketing->getContact('jane@example.com');
+$marketing->updateContactTopics('jane@example.com', [
+    'topics' => [['id' => $topicId, 'subscription' => 'opt_out']],
+]);
+```
+
+`properties` merges: a key you send is set, `null` clears it, and keys you leave out keep their
+value. `unsubscribed: true` unsubscribes the contact from all marketing email; it never writes an
+Email API suppression.
+
+### Contact properties
+
+| Method | Endpoint |
+| --- | --- |
+| `listContactProperties(array $params = [])` | `GET /contact-properties` |
+| `createContactProperty(array $params)` | `POST /contact-properties` (`key`, `type` required) |
+| `getContactProperty(string $id)` | `GET /contact-properties/{id}` |
+| `updateContactProperty(string $id, array $params)` | `PATCH /contact-properties/{id}` |
+| `deleteContactProperty(string $id)` | `DELETE /contact-properties/{id}` |
+
+```php
+$marketing->createContactProperty(['key' => 'plan', 'type' => 'string', 'fallback_value' => 'free']);
+```
+
+### Contact imports
+
+| Method | Endpoint |
+| --- | --- |
+| `listContactImports(array $params = [])` | `GET /contacts/imports` (`status`, paging) |
+| `createContactImport(array $params)` | `POST /contacts/imports`, JSON (`file_name`, `content_type`, `size_bytes` required) |
+| `createContactImportFromFile(string $filePath, array $params = [])` | `POST /contacts/imports`, `multipart/form-data` (files up to 200 MB, starts at once) |
+| `getContactImport(string $id)` | `GET /contacts/imports/{id}` |
+| `previewContactImport(string $id)` | `GET /contacts/imports/{id}/preview` |
+| `startContactImport(string $id, array $params)` | `POST /contacts/imports/{id}/start` (`column_map` required) |
+
+For large files, create the import, `PUT` the file to the returned `upload->url` with
+`upload->headers`, preview it, then start it:
+
+```php
+$import = $marketing->createContactImport([
+    'file_name'    => 'contacts.csv',
+    'content_type' => 'text/csv',
+    'size_bytes'   => filesize('contacts.csv'),
+]);
+// PUT contacts.csv to $import->upload->url, then:
+$preview = $marketing->previewContactImport($import->id);
+$marketing->startContactImport($import->id, [
+    'column_map'  => ['email' => 'Email', 'first_name' => 'First name'],
+    'on_conflict' => 'upsert',
+]);
+```
+
+Or send the file in one call. `column_map`, `segments` and `topics` may be given as arrays; they
+are JSON-encoded into their form fields for you:
+
+```php
+$import = $marketing->createContactImportFromFile('contacts.csv', [
+    'column_map' => ['email' => 'Email'],
+    'trigger_automations' => false,
+]);
+```
+
+### Segments
+
+| Method | Endpoint |
+| --- | --- |
+| `listSegments(array $params = [])` | `GET /segments` (`type`, paging) |
+| `createSegment(array $params)` | `POST /segments` (`name` required; omit `filter` for a static segment) |
+| `previewSegment(array $params)` | `POST /segments/preview` (`filter` required) |
+| `getSegmentMetrics(array $params = [])` | `GET /segments/metrics` (`metrics`, `dimensions`, `segment_id`) |
+| `getSegment(string $id)` | `GET /segments/{id}` |
+| `updateSegment(string $id, array $params)` | `PATCH /segments/{id}` |
+| `deleteSegment(string $id)` | `DELETE /segments/{id}` |
+| `listSegmentContacts(string $id, array $params = [])` | `GET /segments/{id}/contacts` |
+| `addFormToSegment(string $id, string $formId)` | `POST /segments/{id}/forms` |
+| `removeFormFromSegment(string $id, string $formId)` | `DELETE /segments/{id}/forms/{form_id}` |
+
+```php
+$filter = ['type' => 'and', 'rules' => [
+    ['type' => 'rule', 'field' => 'contact.properties.plan', 'operator' => 'eq', 'value' => 'pro'],
+]];
+$preview = $marketing->previewSegment(['filter' => $filter]);
+$segment = $marketing->createSegment(['name' => 'Pro plan', 'filter' => $filter]);
+$marketing->addFormToSegment($segment->id, $formId);
+```
+
+`addFormToSegment` is how a Paubox Forms form is linked to a segment, replacing the legacy
+`subscription_list_id`.
+
+### Topics
+
+| Method | Endpoint |
+| --- | --- |
+| `listTopics(array $params = [])` | `GET /topics` |
+| `createTopic(array $params)` | `POST /topics` (`name`, `default_subscription` required) |
+| `getTopic(string $id)` | `GET /topics/{id}` |
+| `updateTopic(string $id, array $params)` | `PATCH /topics/{id}` |
+| `deleteTopic(string $id)` | `DELETE /topics/{id}` |
+
+```php
+$topic = $marketing->createTopic(['name' => 'Product news', 'default_subscription' => 'opt_in']);
+```
+
+### Events
+
+| Method | Endpoint |
+| --- | --- |
+| `listEvents(array $params = [])` | `GET /events` (`system`, `search`, paging) |
+| `createEvent(array $params)` | `POST /events` (`name` required) |
+| `sendEvent(array $params)` | `POST /events/send` (`event` required; one of `contact_id`, `email`, `segment_id`) |
+| `getEvent(string $event)` | `GET /events/{id or name}` |
+| `updateEvent(string $event, array $params)` | `PATCH /events/{id or name}` (`schema` required) |
+| `deleteEvent(string $event)` | `DELETE /events/{id or name}` |
+
+```php
+$marketing->createEvent(['name' => 'plan_upgraded', 'schema' => ['plan' => 'string', 'seats' => 'number']]);
+$marketing->sendEvent([
+    'event'   => 'plan_upgraded',
+    'email'   => 'jane@example.com',
+    'payload' => ['plan' => 'pro', 'seats' => 5],
+]);
+```
+
+### Broadcasts
+
+| Method | Endpoint |
+| --- | --- |
+| `listBroadcasts(array $params = [])` | `GET /broadcasts` (`status`, paging) |
+| `createBroadcast(array $params)` | `POST /broadcasts` (`segment_id`, `from`, `subject` required; always a draft) |
+| `getBroadcastMetrics(array $params = [])` | `GET /broadcasts/metrics` (`start_date`, `end_date`, `timezone`, `granularity`, `metrics`, `dimensions`, `broadcast_id`, `domain`) |
+| `getBroadcast(string $id)` | `GET /broadcasts/{id}` |
+| `updateBroadcast(string $id, array $params)` | `PATCH /broadcasts/{id}` |
+| `deleteBroadcast(string $id)` | `DELETE /broadcasts/{id}` |
+| `duplicateBroadcast(string $id)` | `POST /broadcasts/{id}/duplicate` |
+| `getBroadcastAudience(string $id)` | `GET /broadcasts/{id}/audience` |
+| `previewBroadcast(string $id, array $params = [])` | `POST /broadcasts/{id}/preview` |
+| `sendBroadcastTest(string $id, array $params)` | `POST /broadcasts/{id}/test` (`to` required) |
+| `sendBroadcast(string $id, array $params = [])` | `POST /broadcasts/{id}/send` (`scheduled_at`, `expected_recipients_count`) |
+| `cancelBroadcast(string $id)` | `POST /broadcasts/{id}/cancel` |
+| `listBroadcastRecipients(string $id, array $params = [])` | `GET /broadcasts/{id}/recipients` (`type`, `email`, `bounce_type`, `url`, paging) |
+| `listBroadcastClickedLinks(string $id, array $params = [])` | `GET /broadcasts/{id}/clicked-links` |
+
+```php
+$draft = $marketing->createBroadcast([
+    'name'       => 'October update',
+    'segment_id' => $segmentId,
+    'from'       => 'news@example.com',
+    'subject'    => 'What is new in October',
+    'html'       => '<p>Hi {{contact.first_name}}</p><p><a href="{{{unsubscribe_url}}}">Unsubscribe</a></p>',
+]);
+$audience = $marketing->getBroadcastAudience($draft->id);
+$marketing->sendBroadcast($draft->id, [
+    'scheduled_at'              => 'in 2 hours',
+    'expected_recipients_count' => $audience->recipients_count,
+]);
+$metrics = $marketing->getBroadcastMetrics(['broadcast_id' => [$draft->id]]);
+```
+
+### Automations
+
+| Method | Endpoint |
+| --- | --- |
+| `listAutomations(array $params = [])` | `GET /automations` (`status`, paging) |
+| `createAutomation(array $params)` | `POST /automations` (`name` required; always created `disabled`) |
+| `getAutomationMetrics(array $params = [])` | `GET /automations/metrics` (`start_date`, `end_date`, `timezone`, `granularity`, `metrics`, `dimensions`, `automation_id`) |
+| `getAutomation(string $id)` | `GET /automations/{id}` |
+| `updateAutomation(string $id, array $params)` | `PATCH /automations/{id}` |
+| `deleteAutomation(string $id)` | `DELETE /automations/{id}` |
+| `duplicateAutomation(string $id)` | `POST /automations/{id}/duplicate` |
+| `stopAutomation(string $id, array $params = [])` | `POST /automations/{id}/stop` (`cancel_runs`) |
+| `listAutomationRuns(string $id, array $params = [])` | `GET /automations/{id}/runs` (`status`, `contact_id`, paging) |
+| `getAutomationRun(string $id, string $runId)` | `GET /automations/{id}/runs/{run_id}` |
+
+```php
+$automation = $marketing->createAutomation([
+    'name'  => 'Upgrade follow-up',
+    'steps' => [
+        ['key' => 'start', 'type' => 'trigger', 'config' => ['event_name' => 'plan_upgraded']],
+        ['key' => 'follow_up', 'type' => 'send_email',
+         'config' => ['template' => ['id' => $templateId], 'from' => 'news@example.com']],
+    ],
+    'connections' => [['from' => 'start', 'to' => 'follow_up', 'type' => 'default']],
+]);
+$marketing->updateAutomation($automation->id, ['status' => 'enabled']);
+```
+
+### Exports
+
+| Method | Endpoint |
+| --- | --- |
+| `listExports(array $params = [])` | `GET /exports` |
+| `createExport(array $params)` | `POST /exports` (`type` required) |
+| `getExport(string $id)` | `GET /exports/{id}` |
+
+```php
+$export = $marketing->createExport(['type' => 'contacts', 'segment_id' => $segmentId]);
+$export = $marketing->getExport($export->id);   // poll until status is "completed", then use download_url
+```
+
+### Audit log
+
+| Method | Endpoint |
+| --- | --- |
+| `listAuditLog(array $params = [])` | `GET /audit-log` (`actor_type`, `actor_id`, `action`, `resource_type`, `resource_id`, `resource_name`, `start_date`, `end_date`, paging) |
+
+```php
+$entries = $marketing->listAuditLog(['action' => 'broadcast.scheduled', 'start_date' => '2026-10-01']);
+```
+
+### Settings
+
+| Method | Endpoint |
+| --- | --- |
+| `getSettings()` | `GET /settings` |
+| `updateSettings(array $params)` | `PATCH /settings` |
+
+Sending a broadcast or enabling an automation needs a physical address in settings:
+
+```php
+$marketing->updateSettings(['business' => [
+    'company_name'     => 'Example Health',
+    'physical_address' => '1 Main St, San Francisco, CA 94105',
+]]);
+```
+
+### Templates
+
+| Method | Endpoint |
+| --- | --- |
+| `listTemplates(array $params = [])` | `GET /templates` (`folder_id`, paging) |
+| `createTemplate(array $params)` | `POST /templates` (`name`, `html` required) |
+| `getTemplate(string $template)` | `GET /templates/{id or alias}` |
+| `updateTemplate(string $template, array $params)` | `PATCH /templates/{id or alias}` |
+| `deleteTemplate(string $template)` | `DELETE /templates/{id or alias}` |
+| `publishTemplate(string $template)` | `POST /templates/{template}/publish` |
+| `duplicateTemplate(string $template)` | `POST /templates/{template}/duplicate` |
+| `renderTemplate(string $template, array $params = [])` | `POST /templates/{template}/render` (`variables`, `version`) |
+| `revertTemplate(string $template, array $params)` | `POST /templates/{template}/revert` (`version_id` required) |
+| `listTemplateVersions(string $template, array $params = [])` | `GET /templates/{template}/versions` |
+| `getTemplateVersion(string $template, string $versionId)` | `GET /templates/{template}/versions/{version_id}` |
+| `listTemplateFolders(array $params = [])` | `GET /template-folders` |
+| `createTemplateFolder(array $params)` | `POST /template-folders` (`name` required) |
+| `getTemplateFolder(string $id)` | `GET /template-folders/{id}` |
+| `updateTemplateFolder(string $id, array $params)` | `PATCH /template-folders/{id}` (`name` required) |
+| `deleteTemplateFolder(string $id)` | `DELETE /template-folders/{id}` |
+
+```php
+$marketing->createTemplate(['name' => 'Welcome', 'alias' => 'welcome', 'html' => '<p>Hi {{name}}</p>']);
+$marketing->publishTemplate('welcome');
+$rendered = $marketing->renderTemplate('welcome', ['variables' => ['name' => 'Jane']]);
+```
+
+### Suppressions
+
+| Method | Endpoint |
+| --- | --- |
+| `listSuppressions(array $params = [])` | `GET /suppressions` (`origin`, `reason`, paging) |
+| `createSuppression(array $params)` | `POST /suppressions` (`email` required) |
+| `getSuppression(string $suppression)` | `GET /suppressions/{id or email}` |
+| `deleteSuppression(string $suppression)` | `DELETE /suppressions/{id or email}` |
+| `addSuppressions(array $params)` | `POST /suppressions/batch/add` (`emails`, 1-100) |
+| `removeSuppressions(array $params)` | `POST /suppressions/batch/remove` (exactly one of `emails` or `ids`, 1-100) |
+
+```php
+$marketing->addSuppressions(['emails' => ['a@example.com', 'b@example.com']]);
+$marketing->removeSuppressions(['emails' => ['a@example.com']]);
+```
+
+### Marketing errors
+
+Every non-2xx response throws `Paubox\Marketing\PauboxMarketingException`. The API's error body is
+`{"statusCode", "name", "message"}`; `name` is on `getErrorName()` and is the field to switch on,
+since the message is for people and can change:
+
+```php
+use Paubox\Marketing\PauboxMarketingException;
+
+try {
+    $marketing->getContact('jane@example.com');
+} catch (PauboxMarketingException $e) {
+    $e->getStatusCode();   // 404
+    $e->getErrorName();    // not_found
+    $e->getMessage();      // getContact failed: HTTP 404 not_found: contact not found
+    $e->getUrl();
+    $e->getResponseBody(); // raw response
+}
+```
+
+| Status | `name` |
+| --- | --- |
+| 401 | `missing_api_key` |
+| 403 | `invalid_api_key`, `forbidden` |
+| 404 | `not_found` |
+| 409 | `conflict` |
+| 422 | `validation_error` |
+| 429 | `rate_limit_exceeded` |
+| 500 | `internal_server_error` |
+| 503 | `service_unavailable` |
+
+The same exception is thrown, with no status, for an invalid argument caught before the request,
+a missing API key, or a connection failure (the transport exception is on `getPrevious()`). Back
+off and retry on 429 and 503.

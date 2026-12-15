@@ -157,6 +157,24 @@ class ApiHelper
 
         return $response;
     }
+
+    function callToAPIByPostMultipartWithResponse($uri, $auth_header, $fields, $files)
+    {
+        $header['accept'] = "application/json";
+        if (null != $auth_header) {
+            $header['Authorization'] = $auth_header;
+        }
+
+        $response = \Httpful\Request::post($uri)
+            ->addHeaders($header)
+            ->body($fields)
+            ->attach($files)
+            ->timeout(self::REQUEST_TIMEOUT_SECONDS)
+            ->strictSSL(true)
+            ->send();
+
+        return $response;
+    }
 }
 
 ?>

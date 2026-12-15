@@ -18,6 +18,7 @@
 			"Paubox\\Forms\\": "src/forms/",
 			"Paubox\\Receiving\\": "src/receiving/",
 			"Paubox\\Webhooks\\": "src/webhooks/",
+			"Paubox\\Marketing\\": "src/marketing/",
 			"Paubox\\Service\\": "src/service/"
 		}
 	},
