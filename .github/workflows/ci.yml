@@ -76,3 +76,24 @@ jobs:
 
       - name: Assert the suite actually executed
         run: php .github/scripts/assert_tests_ran.php junit.xml
+
+  route-check:
+    name: Marketing paths are routed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: Probe every path prefix PauboxMarketing builds
+        run: |
+          base=$(php -r 'require "src/PauboxMarketing.php"; echo Paubox\PauboxMarketing::DEFAULT_BASE_URL;')
+          grep -oE "(request\('[A-Za-z]+', '[A-Z]+', |\\\$path = |\\\$url = \\\$this->baseUrl \. )'/[a-z/-]+" src/PauboxMarketing.php \
+            | sed -E "s#.*'(/[a-z/-]+)#\1#; s#/\$##" | sort -u > paths.txt
+          cat paths.txt
+          test "$(wc -l < paths.txt)" -ge 14
+          sed "s#^#$base#" paths.txt | .github/scripts/route-check.sh

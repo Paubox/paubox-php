@@ -91,7 +91,7 @@ class PauboxForms
             throw new PauboxFormsException(
                 "A scoped API key with the 'forms' scope is required for this endpoint. "
                 . "Pass it to the PauboxForms constructor or set the PAUBOX_FORMS_API_KEY environment variable. "
-                . "Note: this is a distinct credential from the transactional Email API key (PAUBOX_API_KEY); "
+                . "Note: this is a distinct credential from the Email API key (PAUBOX_API_KEY); "
                 . "do not reuse the same value."
             );
         }

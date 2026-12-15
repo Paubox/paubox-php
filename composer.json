@@ -1,6 +1,6 @@
 {
 	"name": "paubox/paubox-php",
-	"description": "A PHP package for the Paubox Transactional Email API",
+	"description": "A PHP package for the Paubox Email API",
 	"homepage": "https://github.com/Paubox/paubox-php",
 	"license": "Apache-2.0",
 	"require": {
@@ -18,6 +18,7 @@
 			"Paubox\\Forms\\": "src/forms/",
 			"Paubox\\Receiving\\": "src/receiving/",
 			"Paubox\\Webhooks\\": "src/webhooks/",
+			"Paubox\\Marketing\\": "src/marketing/",
 			"Paubox\\Service\\": "src/service/"
 		}
 	},
