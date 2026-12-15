@@ -3,7 +3,7 @@
 ## What this repo is
 
 PHP SDK for two Paubox APIs:
-- **Transactional Email** (`Paubox\Paubox`) — send HIPAA-compliant email, check delivery status
+- **Email API** (`Paubox\Paubox`) — send HIPAA-compliant email, check delivery status
 - **Forms** (`Paubox\PauboxForms`) — retrieve form definitions, submit form responses
 
 ## Install dependencies

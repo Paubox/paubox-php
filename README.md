@@ -320,7 +320,7 @@ $result = $forms->submitForm('YOUR-FORM-UUID', $submission);
 
 All of the form-management methods below require a Paubox scoped API key with the `forms` scope. Generate one from your Paubox dashboard, then either pass it to the `PauboxForms` constructor or set it in the `PAUBOX_FORMS_API_KEY` environment variable. The SDK sends it as an `Authorization: Bearer` header.
 
-**Important:** `PAUBOX_FORMS_API_KEY` is a *different* credential from the transactional Email API key (`PAUBOX_API_KEY`). Do not reuse the same value for both — although both are sent as `Authorization: Bearer` headers to the same host, they are scoped to different APIs: the email client sends `PAUBOX_API_KEY` to `https://api.paubox.com/v1/email`, while `PauboxForms` sends `PAUBOX_FORMS_API_KEY` to `https://api.paubox.com/v1/forms`. Mixing them misdelivers a credential to the wrong endpoint. Configure both independently:
+**Important:** `PAUBOX_FORMS_API_KEY` is a *different* credential from the Email API key (`PAUBOX_API_KEY`). Do not reuse the same value for both — although both are sent as `Authorization: Bearer` headers to the same host, they are scoped to different APIs: the email client sends `PAUBOX_API_KEY` to `https://api.paubox.com/v1/email`, while `PauboxForms` sends `PAUBOX_FORMS_API_KEY` to `https://api.paubox.com/v1/forms`. Mixing them misdelivers a credential to the wrong endpoint. Configure both independently:
 
 ```bash
 echo "export PAUBOX_API_KEY='YOUR_EMAIL_API_KEY'"          >> .env
@@ -435,6 +435,8 @@ echo $newFormId; // "NEW-FORM-UUID"
 ### Updating a form
 
 Partial update — pass an associative array with only the attributes you want to change. Allowed keys: `title`, `description`, `form_json`, `vanity_url`, `recipient`, `active`, `subscription_list_id`. Omitted keys are left unchanged.
+
+`subscription_list_id` (also `Form::setSubscriptionListId()` on create) links a form to a legacy Paubox Marketing subscription list. Forms already linked that way keep working, but link new forms to a Marketing segment in the Email API instead: `POST https://api.paubox.com/v1/email/segments/{segment_id}/forms` with `{"form_id": "YOUR-FORM-UUID"}`.
 
 ```php
 <?php
