@@ -698,7 +698,9 @@ $marketing = new Paubox\PauboxMarketing();   // reads PAUBOX_API_KEY
 ```
 
 Request bodies are plain arrays in the API's snake_case field names, and every method returns the
-decoded JSON. Creates and updates return `{object, id}`; deletes return `{object, id, deleted: true}`.
+decoded JSON. Most creates and updates return `{object, id}`; templates, template folders,
+suppressions, exports and contact imports return the full object instead. Deletes return
+`{object, id, deleted: true}`. A query key a method doesn't know throws `InvalidArgumentException`.
 The full method list is in [api.md](api.md#email-api-marketing-resources-pauboxpauboxmarketing).
 
 ### Contacts
@@ -791,7 +793,10 @@ if ($page->has_more) {
 ### Marketing error handling
 
 A non-2xx response throws `Paubox\Marketing\PauboxMarketingException`. Switch on `getErrorName()`
-(the API's `name`, such as `not_found`, `conflict` or `validation_error`) rather than the message:
+(the API's `name`, such as `not_found`, `conflict` or `validation_error`) rather than the message.
+Templates, template folders and suppressions answer authentication failures with
+`{"errors": [{"code", "title", "details"}]}` instead; for those `getErrorName()` is the `title`
+(`Invalid Access Token`) and the message carries `details`:
 
 ```php
 use Paubox\Marketing\PauboxMarketingException;

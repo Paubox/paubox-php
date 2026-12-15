@@ -151,6 +151,7 @@ class PauboxMarketing
             throw new PauboxMarketingException("filePath must be the path of a readable file.");
         }
         $this->assertParams($params);
+        $this->assertKnownKeys($params, self::IMPORT_FIELD_KEYS);
 
         $fields = [];
         foreach (self::IMPORT_FIELD_KEYS as $key) {
@@ -398,10 +399,19 @@ class PauboxMarketing
         return $this->request('cancelBroadcast', 'POST', $path, new \stdClass());
     }
 
-    public function listBroadcastRecipients($id, $params = [])
+    public function listBroadcastRecipients($id, $type, $params = [])
     {
         $path = '/broadcasts/' . $this->uuid($id, 'id') . '/recipients';
-        $query = $this->buildQuery($params, array_merge(['type', 'email', 'bounce_type', 'url'], self::PAGING_KEYS));
+        if (!is_string($type) || $type === '') {
+            throw new PauboxMarketingException("type is required.");
+        }
+        if (is_array($params) && array_key_exists('type', $params)) {
+            throw new PauboxMarketingException("type is a positional argument, not a params key.");
+        }
+        $query = $this->buildQuery(
+            is_array($params) ? array_merge(['type' => $type], $params) : $params,
+            array_merge(['type', 'email', 'bounce_type', 'url'], self::PAGING_KEYS)
+        );
         return $this->request('listBroadcastRecipients', 'GET', $path . $query);
     }
 
@@ -681,8 +691,17 @@ class PauboxMarketing
             throw new PauboxMarketingException("params must be an array.");
         }
         foreach ($requiredKeys as $key) {
-            if (!isset($params[$key])) {
+            if (!array_key_exists($key, $params)) {
                 throw new PauboxMarketingException("$key is required.");
+            }
+        }
+    }
+
+    private function assertKnownKeys($params, $allowedKeys)
+    {
+        foreach (array_keys($params) as $key) {
+            if (!in_array($key, $allowedKeys, true)) {
+                throw new \InvalidArgumentException("Unknown parameter '$key'. Allowed: " . implode(', ', $allowedKeys) . ".");
             }
         }
     }
@@ -704,6 +723,7 @@ class PauboxMarketing
         if (!is_array($params)) {
             throw new PauboxMarketingException("params must be an array.");
         }
+        $this->assertKnownKeys($params, $allowedKeys);
 
         $query = [];
         foreach ($allowedKeys as $key) {
@@ -757,12 +777,21 @@ class PauboxMarketing
 
         if (!is_int($status) || $status < 200 || $status >= 300) {
             $name = isset($decoded->name) && is_string($decoded->name) ? $decoded->name : null;
+            $message = isset($decoded->message) && is_string($decoded->message) ? $decoded->message : null;
+            $first = isset($decoded->errors) && is_array($decoded->errors) && isset($decoded->errors[0])
+                && is_object($decoded->errors[0]) ? $decoded->errors[0] : null;
+            if (is_null($name) && !is_null($first) && isset($first->title) && is_string($first->title)) {
+                $name = $first->title;
+            }
+            if (is_null($message) && !is_null($first) && isset($first->details) && is_string($first->details)) {
+                $message = $first->details;
+            }
             $detail = '';
             if (!is_null($name)) {
                 $detail .= ' ' . $name;
             }
-            if (isset($decoded->message) && is_string($decoded->message)) {
-                $detail .= ': ' . $decoded->message;
+            if (!is_null($message)) {
+                $detail .= ': ' . $message;
             }
             throw new PauboxMarketingException(
                 "$operation failed: HTTP " . ($status === null ? 'unknown' : $status) . $detail,

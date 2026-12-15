@@ -353,20 +353,29 @@ $marketing = new Paubox\PauboxMarketing('KEY', 'https://api.staging.example/v1/e
 - **Arguments.** Request bodies are plain PHP arrays in the API's snake_case field names, sent as
   JSON exactly as given. Optional fields you leave out are not sent. Methods check the fields the
   contract requires before making a request and throw `PauboxMarketingException` if one is
-  missing; update methods throw on an empty array.
+  missing; a required field that is present with a `null` value is sent as `null`. Update
+  methods throw on an empty array.
 - **Ids.** Ids are UUIDs and are checked locally. Contacts can also be addressed by email, event
   definitions by name, templates by alias and suppressions by email; those values are
-  percent-encoded into the path.
+  percent-encoded into the path (a space becomes `%20`). Empty strings, `.` and `..` are
+  rejected before any request, since they would point the request at a different resource.
 - **Returns.** Every method returns the decoded JSON as a `stdClass`.
-  - Creates and updates return `{"object": "<type>", "id": "<uuid>"}`.
+  - Creates and updates of contacts, contact properties, segments, topics, events, broadcasts
+    and automations return `{"object": "<type>", "id": "<uuid>"}`.
+  - Templates and template folders return the full object from create, update, publish,
+    duplicate and revert. `createSuppression` returns the full suppression, `createExport`
+    returns the full export (HTTP 202), and `createContactImport`,
+    `createContactImportFromFile` and `startContactImport` return the full contact import.
   - Deletes return `{"object": "<type>", "id": "<uuid>", "deleted": true}`.
   - Status actions (send, cancel, stop, start) return the new status; starting an import returns
     the import; settings return the whole settings object.
 - **Lists** return `{"object": "list", "has_more": bool, "data": [...]}`, newest first. Every
   list method takes `limit` (1-100, default 20), `after` (the last id you have, for the next,
   older page) and `before` (the first id you have, for the previous, newer page). `after` and
-  `before` together are a 422. Keys a method doesn't know are dropped, `null` values are skipped,
-  booleans are sent as `true`/`false`, and array values are sent comma-separated.
+  `before` together are a 422. A query key a method doesn't know throws
+  `\InvalidArgumentException` naming the key (so `['segmentId' => ...]` fails instead of
+  listing everything), `null` values are skipped, booleans are sent as `true`/`false`, and array
+  values are sent comma-separated.
 
 ```php
 $page = $marketing->listContacts(['limit' => 100]);
@@ -460,7 +469,9 @@ $marketing->startContactImport($import->id, [
 ```
 
 Or send the file in one call. `column_map`, `segments` and `topics` may be given as arrays; they
-are JSON-encoded into their form fields for you:
+are JSON-encoded into their form fields for you. The accepted keys are `column_map`,
+`on_conflict`, `segments`, `topics` and `trigger_automations`; any other key throws
+`\InvalidArgumentException`:
 
 ```php
 $import = $marketing->createContactImportFromFile('contacts.csv', [
@@ -518,7 +529,7 @@ $topic = $marketing->createTopic(['name' => 'Product news', 'default_subscriptio
 | `createEvent(array $params)` | `POST /events` (`name` required) |
 | `sendEvent(array $params)` | `POST /events/send` (`event` required; one of `contact_id`, `email`, `segment_id`) |
 | `getEvent(string $event)` | `GET /events/{id or name}` |
-| `updateEvent(string $event, array $params)` | `PATCH /events/{id or name}` (`schema` required) |
+| `updateEvent(string $event, array $params)` | `PATCH /events/{id or name}` (`schema` required; `null` clears it) |
 | `deleteEvent(string $event)` | `DELETE /events/{id or name}` |
 
 ```php
@@ -546,7 +557,7 @@ $marketing->sendEvent([
 | `sendBroadcastTest(string $id, array $params)` | `POST /broadcasts/{id}/test` (`to` required) |
 | `sendBroadcast(string $id, array $params = [])` | `POST /broadcasts/{id}/send` (`scheduled_at`, `expected_recipients_count`) |
 | `cancelBroadcast(string $id)` | `POST /broadcasts/{id}/cancel` |
-| `listBroadcastRecipients(string $id, array $params = [])` | `GET /broadcasts/{id}/recipients` (`type`, `email`, `bounce_type`, `url`, paging) |
+| `listBroadcastRecipients(string $id, string $type, array $params = [])` | `GET /broadcasts/{id}/recipients` (`type` required; `email`, `bounce_type`, `url`, paging) |
 | `listBroadcastClickedLinks(string $id, array $params = [])` | `GET /broadcasts/{id}/clicked-links` |
 
 ```php
@@ -677,9 +688,20 @@ $marketing->removeSuppressions(['emails' => ['a@example.com']]);
 
 ### Marketing errors
 
-Every non-2xx response throws `Paubox\Marketing\PauboxMarketingException`. The API's error body is
-`{"statusCode", "name", "message"}`; `name` is on `getErrorName()` and is the field to switch on,
-since the message is for people and can change:
+Every non-2xx response throws `Paubox\Marketing\PauboxMarketingException`. Errors come back in one
+of two formats:
+
+- Marketing resources (contacts, segments, broadcasts and the rest) answer
+  `{"statusCode": 403, "name": "invalid_api_key", "message": "API key is invalid"}`.
+- Templates, template folders and suppressions answer authentication failures (a bad key or an
+  inactive account) as
+  `{"errors": [{"code": 401, "title": "Invalid Access Token", "details": "Access token is missing or does not match endpoint username"}]}`.
+  Their other errors use the first format.
+
+`getErrorName()` is `name`, or `errors[0].title` when there is no `name`; the message carries
+`message`, or `errors[0].details`. The HTTP status (also `errors[0].code`) is on
+`getStatusCode()`. Switch on the status and `getErrorName()` rather than the message, which is for
+people and can change:
 
 ```php
 use Paubox\Marketing\PauboxMarketingException;
@@ -697,7 +719,7 @@ try {
 
 | Status | `name` |
 | --- | --- |
-| 401 | `missing_api_key` |
+| 401 | `missing_api_key`, or `Invalid Access Token` from templates, template folders and suppressions |
 | 403 | `invalid_api_key`, `forbidden` |
 | 404 | `not_found` |
 | 409 | `conflict` |

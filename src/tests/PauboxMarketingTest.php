@@ -153,7 +153,7 @@ class PauboxMarketingTest extends TestCase
             'sendBroadcastTest' => ['sendBroadcastTest', [$id, ['to' => ['qa@example.com']]], 'POST', "/broadcasts/$id/test", ['to' => ['qa@example.com']]],
             'sendBroadcast' => ['sendBroadcast', [$id, ['scheduled_at' => 'in 2 hours', 'expected_recipients_count' => 1200]], 'POST', "/broadcasts/$id/send", ['scheduled_at' => 'in 2 hours', 'expected_recipients_count' => 1200]],
             'cancelBroadcast' => ['cancelBroadcast', [$id], 'POST', "/broadcasts/$id/cancel", $empty],
-            'listBroadcastRecipients' => ['listBroadcastRecipients', [$id, ['type' => 'opened', 'limit' => 10]], 'GET', "/broadcasts/$id/recipients?type=opened&limit=10", null],
+            'listBroadcastRecipients' => ['listBroadcastRecipients', [$id, 'opened', ['limit' => 10]], 'GET', "/broadcasts/$id/recipients?type=opened&limit=10", null],
             'listBroadcastClickedLinks' => ['listBroadcastClickedLinks', [$id], 'GET', "/broadcasts/$id/clicked-links", null],
 
             'listAutomations' => ['listAutomations', [['status' => 'enabled']], 'GET', '/automations?status=enabled', null],
@@ -263,13 +263,72 @@ class PauboxMarketingTest extends TestCase
         );
     }
 
-    public function testQuery_DropsUnknownAndNullKeys()
+    public function testQuery_SkipsNullValues()
     {
         $client = $this->client([[200, '{"object":"list","has_more":false,"data":[]}']]);
 
-        $client->listSegments(['limit' => null, 'secret' => 'nope']);
+        $client->listSegments(['limit' => null]);
 
         $this->assertEquals(self::BASE . '/segments', $client->helper->calls[0]['uri']);
+    }
+
+    public function testQuery_RejectsUnknownKeysNamingTheKey()
+    {
+        $client = $this->client([]);
+
+        try {
+            $client->listContacts(['segmentId' => self::ID]);
+            $this->fail('Expected InvalidArgumentException');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString("'segmentId'", $e->getMessage());
+            $this->assertEmpty($client->helper->calls);
+        }
+    }
+
+    public function testRecipients_RequiresType()
+    {
+        $client = $this->client([]);
+
+        $this->expectException(PauboxMarketingException::class);
+        try {
+            $client->listBroadcastRecipients(self::ID, '');
+        } finally {
+            $this->assertEmpty($client->helper->calls);
+        }
+    }
+
+    public function testRecipients_RejectsTypeInParams()
+    {
+        $client = $this->client([]);
+
+        $this->expectException(PauboxMarketingException::class);
+        try {
+            $client->listBroadcastRecipients(self::ID, 'opened', ['type' => 'clicked']);
+        } finally {
+            $this->assertEmpty($client->helper->calls);
+        }
+    }
+
+    public function testRecipients_SendsTypeWithFilters()
+    {
+        $client = $this->client([[200, '{"object":"list","has_more":false,"data":[]}']]);
+
+        $client->listBroadcastRecipients(self::ID, 'bounced', ['bounce_type' => 'hard', 'email' => 'jane doe@example.com']);
+
+        $this->assertEquals(
+            self::BASE . '/broadcasts/' . self::ID . '/recipients?type=bounced&email=jane%20doe%40example.com&bounce_type=hard',
+            $client->helper->calls[0]['uri']
+        );
+    }
+
+    public function testUpdateEvent_AcceptsANullSchema()
+    {
+        $client = $this->client([[200, '{"object":"event","id":"' . self::ID . '"}']]);
+
+        $client->updateEvent('plan_upgraded', ['schema' => null]);
+
+        $this->assertSame(['schema' => null], $client->helper->calls[0]['body']);
+        $this->assertSame('{"schema":null}', json_encode($client->helper->calls[0]['body']));
     }
 
     public function testQuery_RejectsNonArrayParams()
@@ -352,6 +411,42 @@ class PauboxMarketingTest extends TestCase
             $this->assertStringContainsString('HTTP 404 not_found: contact not found', $e->getMessage());
             $this->assertEquals(self::BASE . '/contacts/' . self::ID, $e->getUrl());
             $this->assertEquals($body, $e->getResponseBody());
+        }
+    }
+
+    public function testError_MapsTheInvalidApiKeyBody()
+    {
+        $body = '{"statusCode":403,"name":"invalid_api_key","message":"API key is invalid"}';
+        $client = $this->client([[403, $body]]);
+
+        try {
+            $client->listContacts();
+            $this->fail('Expected PauboxMarketingException');
+        } catch (PauboxMarketingException $e) {
+            $this->assertEquals(403, $e->getStatusCode());
+            $this->assertEquals('invalid_api_key', $e->getErrorName());
+            $this->assertStringContainsString('HTTP 403 invalid_api_key: API key is invalid', $e->getMessage());
+        }
+    }
+
+    public function testError_MapsTheErrorsArrayBodyFromTemplatesAndSuppressions()
+    {
+        $body = '{"errors":[{"code":401,"details":"Access token is missing or does not match endpoint username","title":"Invalid Access Token"}]}';
+        $client = $this->client([[401, $body], [401, $body]]);
+
+        foreach (['listTemplates', 'listSuppressions'] as $method) {
+            try {
+                $client->$method();
+                $this->fail('Expected PauboxMarketingException');
+            } catch (PauboxMarketingException $e) {
+                $this->assertEquals(401, $e->getStatusCode());
+                $this->assertEquals('Invalid Access Token', $e->getErrorName());
+                $this->assertStringContainsString(
+                    'HTTP 401 Invalid Access Token: Access token is missing or does not match endpoint username',
+                    $e->getMessage()
+                );
+                $this->assertEquals($body, $e->getResponseBody());
+            }
         }
     }
 
@@ -466,6 +561,15 @@ class PauboxMarketingTest extends TestCase
         $this->assertEquals(self::BASE . '/templates/a%2F..%2Fb', $client->helper->calls[0]['uri']);
     }
 
+    public function testPathSegment_EncodesSpacesAsPercent20()
+    {
+        $client = $this->client([[200, self::OK]]);
+
+        $client->getEvent('plan upgraded');
+
+        $this->assertEquals(self::BASE . '/events/plan%20upgraded', $client->helper->calls[0]['uri']);
+    }
+
     public function missingRequiredProvider()
     {
         return [
@@ -534,7 +638,6 @@ class PauboxMarketingTest extends TestCase
                 'column_map' => ['email' => 'Email'],
                 'on_conflict' => 'skip',
                 'trigger_automations' => false,
-                'unknown' => 'dropped',
             ]);
         } finally {
             unlink($file);
@@ -551,6 +654,23 @@ class PauboxMarketingTest extends TestCase
         ], $call['body']);
         $this->assertEquals(['file' => $file], $call['files']);
         $this->assertEquals('queued', $result->status);
+    }
+
+    public function testImportFromFile_RejectsUnknownFields()
+    {
+        $file = tempnam(sys_get_temp_dir(), 'pbm');
+        file_put_contents($file, "Email\njane@example.com\n");
+        $client = $this->client([]);
+
+        try {
+            $client->createContactImportFromFile($file, ['columnMap' => ['email' => 'Email']]);
+            $this->fail('Expected InvalidArgumentException');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString("'columnMap'", $e->getMessage());
+            $this->assertEmpty($client->helper->calls);
+        } finally {
+            unlink($file);
+        }
     }
 
     public function testImportFromFile_RejectsAMissingFile()
