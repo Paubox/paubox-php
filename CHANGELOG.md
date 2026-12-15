@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.0](https://github.com/Paubox/paubox-php/compare/v2.0.0...v2.1.0) (2026-12-15)
+
+
+### Features
+
+* add Email API marketing resources (contacts, segments, broadcasts, automations and more) ([#36](https://github.com/Paubox/paubox-php/issues/36)) ([09c024d](https://github.com/Paubox/paubox-php/commit/09c024dd28dd94141a2081bd78112f217baa0817))
+
 ## [2.0.0](https://github.com/Paubox/paubox-php/compare/v1.5.1...v2.0.0) (2026-10-14)
 
 
