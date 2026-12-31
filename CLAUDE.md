@@ -132,7 +132,7 @@ src/
 - **Namespaces**: `Paubox\`, `Paubox\Mail\`, `Paubox\Forms\`, `Paubox\Service\` (see `composer.json` autoload).
 - **HTTP** is done through `Service\ApiHelper`. Pass `null` for `$auth_header` on unauthenticated endpoints — the helper skips the Authorization header automatically.
 - **Email API base URL**: `https://api.paubox.com/v1/email` (auth: `Bearer {PAUBOX_API_KEY}`)
-- **Forms API base URL**: `https://api.paubox.com/v1/forms` (public endpoints — get form, submit form — are unauthenticated; management endpoints use a scoped API key with the `forms` scope, sent as `Bearer {PAUBOX_FORMS_API_KEY}` — a distinct credential from the email `PAUBOX_API_KEY`)
+- **Forms API base URL**: `https://api.paubox.com/v1/forms` (public endpoints — get form, submit form — are unauthenticated, except that `submitForm` retries once with the key after a 422 `captcha_required`; management endpoints use a scoped API key with the `forms` scope, sent as `Bearer {PAUBOX_FORMS_API_KEY}` — a distinct credential from the email `PAUBOX_API_KEY`)
 - HTML content in emails is base64-encoded before sending; plain text is sent as-is.
 - The `*WithResponse()` helpers (`callToAPIByGetWithResponse`, `callToAPIByPostWithResponse`, `callToAPIByPutWithResponse`) return the raw httpful response object (use `->code` and `->raw_body`); `callToAPIByGet`/`callToAPIByPost` return only `->raw_body`.
 - PHPUnit version is `^9.6.33` — use `$this->expectException()`, not the removed `@expectedException` annotation; `setUp()`/`tearDown()` need `: void` return types.

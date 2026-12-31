@@ -53,15 +53,37 @@ class PauboxForms
             $body['attachments'] = $jsonAttachments;
         }
 
-        $api = new Service\ApiHelper();
+        $api = $this->apiHelper();
         $url = $this->baseUrl . "/api/forms/" . rawurlencode($formId) . "/submissions";
+
+        // Sends no key at first. A form that requires hCaptcha refuses that and takes
+        // a key that can access it instead, so the response is sent again with the key,
+        // if there is one. The refused request stored nothing, so this can't create a
+        // duplicate. A key sent up front would also let a response into an unpublished form.
         $response = $api->callToAPIByPostWithResponse($url, null, $body);
+        if ($this->isCaptchaRequired($response) && !empty($this->apiKey)) {
+            $response = $api->callToAPIByPostWithResponse($url, $this->getAuthHeader(), $body);
+        }
 
         if ($response->code !== 201) {
             $this->throwHttpError('submitForm', $url, $response);
         }
 
         return true;
+    }
+
+    protected function apiHelper()
+    {
+        return new Service\ApiHelper();
+    }
+
+    private function isCaptchaRequired($response)
+    {
+        if ($response->code !== 422) {
+            return false;
+        }
+        $body = json_decode((string) $response->raw_body);
+        return is_object($body) && ($body->code ?? null) === 'captcha_required';
     }
 
     private function assertUuid($value, $paramName)
