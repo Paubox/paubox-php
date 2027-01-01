@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.2.0](https://github.com/Paubox/paubox-php/compare/v2.1.0...v2.2.0) (2027-01-01)
+
+
+### Features
+
+* **forms:** submit to forms that require hCaptcha with the API key ([#38](https://github.com/Paubox/paubox-php/issues/38)) ([bce12d0](https://github.com/Paubox/paubox-php/commit/bce12d0ac009d12ec33e0ce40c71306acbe8c39a))
+
 ## [2.1.0](https://github.com/Paubox/paubox-php/compare/v2.0.0...v2.1.0) (2026-12-15)
 
 
