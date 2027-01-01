@@ -13,6 +13,32 @@ require_once dirname(__DIR__) . "/forms/FormSubmission.php";
 require_once dirname(__DIR__) . "/forms/FormAttachment.php";
 require_once dirname(__DIR__) . "/forms/PauboxFormsException.php";
 
+/** Answers each POST with the next [status, body] and records what was sent. */
+class StubFormsApiHelper extends \Paubox\Service\ApiHelper
+{
+    public $answers;
+    public $keys = [];
+    public $bodies = [];
+
+    public function callToAPIByPostWithResponse($uri, $auth_header, $request_body)
+    {
+        $this->keys[] = $auth_header;
+        $this->bodies[] = $request_body;
+        [$code, $body] = array_shift($this->answers);
+        return (object) ['code' => $code, 'raw_body' => $body];
+    }
+}
+
+class StubbedForms extends PauboxForms
+{
+    public $helper;
+
+    protected function apiHelper()
+    {
+        return $this->helper;
+    }
+}
+
 /**
  * PauboxForms test suite.
  *
@@ -235,6 +261,75 @@ class PauboxFormsTest extends TestCase
         $submission->setFormData(['x' => 'y']);
         $this->expectException(PauboxFormsException::class);
         $this->forms->submitForm($hostile, $submission);
+    }
+
+    // ------------------------------------------------------------------
+    // submitForm on a form that requires hCaptcha (offline)
+    // ------------------------------------------------------------------
+
+    const CAPTCHA_REQUIRED = '{"message":"This form needs an hCaptcha check.","code":"captcha_required"}';
+
+    private function submitAgainst($apiKey, array $answers)
+    {
+        $forms = new StubbedForms($apiKey);
+        $forms->helper = new StubFormsApiHelper();
+        $forms->helper->answers = $answers;
+        $submission = new FormSubmission();
+        $submission->setFormData(['first_name' => 'Jane']);
+        $error = null;
+        try {
+            $this->assertTrue($forms->submitForm('550e8400-e29b-41d4-a716-446655440000', $submission));
+        } catch (PauboxFormsException $e) {
+            $error = $e;
+        }
+        foreach ($forms->helper->bodies as $body) {
+            $this->assertSame(['form_data' => ['first_name' => 'Jane']], $body);
+        }
+        return [$error, $forms->helper->keys];
+    }
+
+    public function testSubmitForm_KeepsKeyBackFromOrdinaryForm()
+    {
+        $this->assertSame([null, [null]], $this->submitAgainst('key', [[201, '']]));
+    }
+
+    public function testSubmitForm_SendsKeyOnceFormRequiresCaptcha()
+    {
+        $this->assertSame(
+            [null, [null, 'Bearer key']],
+            $this->submitAgainst('key', [[422, self::CAPTCHA_REQUIRED], [201, '']])
+        );
+    }
+
+    public function testSubmitForm_ThrowsWhenKeyCannotAccessCaptchaForm()
+    {
+        [$error, $keys] = $this->submitAgainst('key', [[422, self::CAPTCHA_REQUIRED], [422, self::CAPTCHA_REQUIRED]]);
+        $this->assertStringContainsString('HTTP 422', $error->getMessage());
+        $this->assertCount(2, $keys);
+    }
+
+    /**
+     * @dataProvider answersThatDoNotGetTheKey
+     */
+    public function testSubmitForm_DoesNotSendKeyOtherwise($apiKey, $status, $body)
+    {
+        if ($apiKey === null && getenv('PAUBOX_FORMS_API_KEY')) {
+            $this->markTestSkipped('PAUBOX_FORMS_API_KEY is set.');
+        }
+        [$error, $keys] = $this->submitAgainst($apiKey, [[$status, $body]]);
+        $this->assertNotNull($error);
+        $this->assertSame([null], $keys);
+    }
+
+    public static function answersThatDoNotGetTheKey()
+    {
+        return [
+            'no key' => [null, 422, self::CAPTCHA_REQUIRED],
+            'other code' => ['key', 422, '{"message":"x","code":"captcha_failed"}'],
+            'no code' => ['key', 422, '{"message":"x"}'],
+            'not JSON' => ['key', 422, 'plain text'],
+            'other status' => ['key', 404, self::CAPTCHA_REQUIRED],
+        ];
     }
 
     // ------------------------------------------------------------------

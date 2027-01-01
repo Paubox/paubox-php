@@ -352,7 +352,7 @@ Optionally, override the target endpoint with a constructor argument or the `PAU
 $forms = new Paubox\PauboxForms('YOUR-SCOPED-API-KEY', 'https://staging-forms.example.com');
 ```
 
-If no key is configured, calling a management method throws a `Paubox\Forms\PauboxFormsException`. The public `getForm` and `submitForm` methods never require a key.
+If no key is configured, calling a management method throws a `Paubox\Forms\PauboxFormsException`. The public `getForm` and `submitForm` methods don't require a key, except to submit to a form that requires hCaptcha: see [api.md](api.md#forms-api-pauboxpauboxforms).
 
 ### Error handling
 

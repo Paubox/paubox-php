@@ -135,6 +135,8 @@ Maximum request size: **250 MB** (to support file attachments).
 - HTTP 400 — `form_data` field is missing
 - HTTP 404 — form not found
 
+**Forms that require hCaptcha:** only a person on the form page can pass that check. For such a form, `submitForm` sends the response with the client's API key instead (the constructor argument or `PAUBOX_FORMS_API_KEY`). The key needs the `forms` scope and access to the form, and is sent only when the form asks for it. Without such a key nothing is submitted, and `PauboxFormsException` reports HTTP 422.
+
 ---
 
 ## Webhooks API (`Paubox\PauboxWebhooks`)
